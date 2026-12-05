@@ -399,7 +399,7 @@ describe("el agregado del selector se regenera desde TODOS los sitios que lo inv
   for (const nombre of OBLIGATORIAS) {
     it(`${nombre} regenera el agregado`, () => {
       const codigo = readFileSync(resolve(FUNCIONES, `${nombre}.ts`), "utf-8");
-      expect(codigo).toContain("regenerarAgregadoClientes(db)");
+      expect(codigo).toMatch(/(?:regenerarAgregadoClientes\(db\)|actualizarClienteEnAgregado\(db,)/);
     });
   }
 

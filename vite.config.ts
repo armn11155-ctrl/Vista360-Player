@@ -1,8 +1,9 @@
-import { defineConfig } from "vite";
+import { defineConfig } from "vitest/config";
 import react from "@vitejs/plugin-react";
 import { readFileSync, writeFileSync } from "node:fs";
 import { dirname, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
+import { compactarCss } from "./scripts/compactar-css.mjs";
 
 /**
  * public/sw.js antes era idéntico entre despliegues. Por eso una PWA que
@@ -27,6 +28,9 @@ function versionarServiceWorker() {
 
 export default defineConfig({
   plugins: [react(), versionarServiceWorker()],
+  css: {
+    postcss: { plugins: [{ postcssPlugin: "vista360-css-sin-duplicados", OnceExit: compactarCss }] },
+  },
   server: {
     port: 5174,
   },

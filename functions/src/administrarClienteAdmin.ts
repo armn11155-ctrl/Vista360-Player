@@ -6,7 +6,7 @@ import { FieldValue, getFirestore, type Firestore, type Query } from "firebase-a
 import { esTrabajador } from "./rolesInternos.js";
 import { crearSolicitudPendiente } from "./solicitudesAccion.js";
 import { auditar } from "./registro.js";
-import { regenerarAgregadoClientes } from "./agregadoClientes.js";
+import { regenerarAgregadoClientes, actualizarClienteEnAgregado } from "./agregadoClientes.js";
 import { regenerarResumenFacturas } from "./agregadoCliente.js";
 import { exigirId } from "./identificadores.js";
 
@@ -67,7 +67,7 @@ export const administrarClienteAdmin = onCall<AdministrarClienteData>(async (req
     // Mantiene al dia el agregado del selector (lista de clientes y su
     // conteo de campanas activas). No lanza: si falla, el selector cae
     // a leer la coleccion directamente.
-    await regenerarAgregadoClientes(db);
+    await actualizarClienteEnAgregado(db, clienteId);
     return { ok: true, pendiente: false };
   }
 
@@ -76,7 +76,7 @@ export const administrarClienteAdmin = onCall<AdministrarClienteData>(async (req
     // Mantiene al dia el agregado del selector (lista de clientes y su
     // conteo de campanas activas). No lanza: si falla, el selector cae
     // a leer la coleccion directamente.
-    await regenerarAgregadoClientes(db);
+    await actualizarClienteEnAgregado(db, clienteId);
     return { ok: true, pendiente: false };
   }
 

@@ -6,7 +6,8 @@ const codigo = readFileSync(resolve(__dirname, "../components/screens/Reportes.t
 
 describe("generación de reportes con fotos resistente a Safari", () => {
   it("mantiene la subida privada por servidor como camino principal", () => {
-    expect(codigo).toContain("subirFotoReporteR2(item.dataUrl)");
+    expect(codigo).toContain("subirFotoReporteR2(dataUrl)");
+    expect(codigo).toContain("subirUnaVez(item.dataUrl)");
     expect(codigo).toContain("Promise.allSettled");
   });
 

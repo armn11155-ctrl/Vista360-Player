@@ -7,7 +7,7 @@ import { esTrabajador } from "./rolesInternos.js";
 import { crearSolicitudPendiente } from "./solicitudesAccion.js";
 import { recalcularEstadoPaneles } from "./estadoPaneles.js";
 import { auditar, auditarFallo } from "./registro.js";
-import { regenerarAgregadoClientes } from "./agregadoClientes.js";
+import { actualizarClienteEnAgregado } from "./agregadoClientes.js";
 import { regenerarResumenCliente } from "./agregadoCliente.js";
 import { exigirId } from "./identificadores.js";
 
@@ -76,7 +76,6 @@ export const eliminarContrato = onCall<EliminarContratoData>({ secrets: R2_SECRE
   // Mantiene al dia el agregado del selector (lista de clientes y su
   // conteo de campanas activas). No lanza: si falla, el selector cae
   // a leer la coleccion directamente.
-  await regenerarAgregadoClientes(db);
   return { ok: true, pendiente: false };
 });
 
@@ -117,5 +116,6 @@ export async function ejecutarEliminarContrato(db: Firestore, contratoId: string
   // (cuando un Gerente aprueba el borrado que pidio un Trabajador):
   // poniendolo en el unico sitio que borra de verdad, no hay forma de
   // que un camino se olvide.
+  await actualizarClienteEnAgregado(db, String(contrato.cliente_id ?? ""));
   await regenerarResumenCliente(db, String(contrato.cliente_id ?? ""));
 }

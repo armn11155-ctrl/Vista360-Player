@@ -82,18 +82,18 @@ export default function Reportes({ cliente, clienteId, hayContratos, contratos =
   useEffect(() => {
     if (abrirGenerador) generadorRef.current?.setAttribute("open", "");
   }, [abrirGenerador]);
-  const informesState = useInformes(clienteId);
-  const informes = informesState.status === "ready" ? informesState.informes : [];
   const [mes, setMes] = useState(() => mesActual());
   // Selector de año/mes para ENCONTRAR un reporte viejo rápido -- antes
   // solo se podía bajar haciendo scroll por todos los meses. "" en
   // cualquiera de los dos significa "Todos" (sin filtrar por ese eje).
-  const [filtroAnio, setFiltroAnio] = useState("");
+  const [filtroAnio, setFiltroAnio] = useState(() => hoyEnPeru().slice(0, 4));
   const [filtroMes, setFiltroMes] = useState("");
   // Filtro por campaña -- distinto del contratoId de más abajo (ese es
   // para elegir a QUÉ campaña se le genera un reporte nuevo). "" acá
   // significa "Todas las campañas".
   const [filtroCampana, setFiltroCampana] = useState("");
+  const informesState = useInformes(clienteId, { anio: filtroAnio, mes: filtroMes, contratoId: filtroCampana });
+  const informes = informesState.status === "ready" ? informesState.informes : [];
   // Rango fijo 2026-2080, en orden ascendente (2026 primero, 2080 al
   // final -- se pidió específicamente ese orden) -- en vez de solo los
   // años que ya tienen reportes, así el filtro también sirve para ir
@@ -289,6 +289,12 @@ function mensajeErrorReporte(error: unknown) {
       });
 
       const claves = new Map<string, string>();
+      const subidasPorContenido = new Map<string, Promise<string>>();
+      const subirUnaVez = (dataUrl: string) => {
+        let subida = subidasPorContenido.get(dataUrl);
+        if (!subida) { subida = subirFotoReporteR2(dataUrl); subidasPorContenido.set(dataUrl, subida); }
+        return subida;
+      };
       let subidas = 0;
       let usarRespaldoEnLlamada = false;
       const EN_PARALELO = 4;
@@ -296,7 +302,7 @@ function mensajeErrorReporte(error: unknown) {
         for (let i = 0; i < pendientes.length; i += EN_PARALELO) {
           const lote = pendientes.slice(i, i + EN_PARALELO);
           const resultados = await Promise.allSettled(
-            lote.map((item) => subirFotoReporteR2(item.dataUrl))
+            lote.map((item) => subirUnaVez(item.dataUrl))
           );
           resultados.forEach((resultado, indice) => {
             if (resultado.status === "fulfilled") {
@@ -375,9 +381,9 @@ function mensajeErrorReporte(error: unknown) {
             <h2>Tu impacto, documentado.</h2>
             <p>Consulta la actividad de cada campaña y comparte sus resultados desde un solo lugar.</p>
           </div>
-          {informesState.status === "ready" && <div className="reports-intro-count" aria-label={`${informes.length} ${informes.length === 1 ? "reporte" : "reportes"}`}>
-            <strong>{String(informes.length).padStart(2, "0")}</strong>
-            <span>{informes.length === 1 ? "reporte" : "reportes"}</span>
+          {informesState.status === "ready" && <div className="reports-intro-count" aria-label={`${informesState.total} ${informesState.total === 1 ? "reporte" : "reportes"}`}>
+            <strong>{String(informesState.total).padStart(2, "0")}</strong>
+            <span>{informesState.total === 1 ? "reporte" : "reportes"}</span>
           </div>}
         </section>
         {isAdmin && (
@@ -600,12 +606,12 @@ function mensajeErrorReporte(error: unknown) {
                 <line x1="6" y1="20" x2="6" y2="14" />
               </svg>
             </div>
-            <div className="report-empty-title">Aún no hay reportes generados</div>
-            <div className="report-empty-sub">El primer PDF aparecerá aquí después de generarlo desde tu cuenta admin.</div>
+            <div className="report-empty-title">Sin reportes en este período</div>
+            <div className="report-empty-sub">Elige otro año o mes para consultar el historial.</div>
           </div>
         )}
 
-        {informes.length > 0 && aniosConReportes.length > 0 && (
+        {hayContratos && (
           <div className="reports-filter-stack">
             {contratos.length > 1 && (
               <select
@@ -673,6 +679,18 @@ function mensajeErrorReporte(error: unknown) {
               </div>
             </div>
           ))}
+        {hayContratos && (
+          <div className="reports-history-actions">
+            <p aria-live="polite">{informesState.status === "ready" ? `${informes.length} de ${informesState.total} reportes` : "Consultando reportes…"}</p>
+            <button type="button" onClick={informesState.recargar} disabled={informesState.cargandoMas}>Actualizar</button>
+            {informesState.status === "ready" && informesState.siguienteCursor && (
+              <button type="button" onClick={informesState.cargarMas} disabled={informesState.cargandoMas}>
+                {informesState.cargandoMas ? "Cargando…" : "Ver más reportes"}
+              </button>
+            )}
+          </div>
+        )}
+        {informesState.errorPagina && <p role="alert" className="report-admin-status error">{informesState.errorPagina}</p>}
       </div>
 
       {colaRecorte && colaRecorte.length > 0 && (

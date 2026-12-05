@@ -2,33 +2,13 @@ import { StrictMode } from "react";
 import { createRoot } from "react-dom/client";
 import { recargarPorVersionDesactualizada } from "./utils/pantallaLazy";
 import App from "./App";
+import "./styles/portal.css";
 import ErrorBoundary from "./components/ErrorBoundary";
 import { DialogosProvider } from "./components/DialogosProvider";
-import "./styles/app.css";
-import "./styles/design-system.css";
-import "./styles/login-network.css";
-import "./styles/navigation-motion.css";
-import "./styles/editorial-premium.css";
-import "./styles/product-redesign.css";
-import "./styles/portal-signature.css";
-import "./styles/portal-refinement.css";
-import "./styles/portal-blue.css";
-import "./styles/portal-premium-final.css";
-import "./styles/portal-polish.css";
-import "./styles/coverage-catalog.css";
-import "./styles/forms-premium.css";
-import "./styles/mobile-composure.css";
-import "./styles/portal-clarity.css";
-import "./styles/forms-minimal.css";
-import "./styles/portal-brand-alignment.css";
-import "./styles/profile-premium.css";
-import "./styles/portal-visual-polish.css";
 import { setupRealViewportHeight } from "./utils/viewport-height";
-import { bloquearZoomDeNavegador } from "./utils/bloquear-zoom-navegador";
 import { mantenerOrientacionVertical } from "./utils/orientacion-vertical";
 
 setupRealViewportHeight();
-bloquearZoomDeNavegador();
 mantenerOrientacionVertical();
 
 // Vite parte la app en pedazos (un archivo .js por pantalla, que se pide

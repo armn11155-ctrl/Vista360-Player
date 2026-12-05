@@ -386,3 +386,21 @@ export function esKeyValida(key: string) {
   if (/[\x00-\x1f\x7f]/.test(key)) return false;
   return CARPETAS_PERMITIDAS.some((folder) => key.startsWith(`${folder}/`));
 }
+
+/** Copias de trabajo del generador, nunca documentos finales del cliente. */
+export const TEMPORALES_REPORTE_PREFIJO = "vista360/campanas/tmp-reportes/";
+
+/** El borrado definitivo está limitado al prefijo técnico. Facturas,
+ * reportes, avatares y fotos permanentes conservan la papelera habitual.
+ */
+export async function eliminarTemporalReporteR2(key: string): Promise<void> {
+  if (!key.startsWith(TEMPORALES_REPORTE_PREFIJO) || !esKeyValida(key)) {
+    throw new HttpsError("invalid-argument", "La clave no pertenece a una foto temporal.");
+  }
+  try {
+    const [{ DeleteObjectCommand }, client] = await Promise.all([cargarModuloS3(), r2Client()]);
+    await client.send(new DeleteObjectCommand({ Bucket: r2Bucket(), Key: key }));
+  } catch (error) {
+    console.warn("No se pudo retirar una copia temporal del generador.", error);
+  }
+}

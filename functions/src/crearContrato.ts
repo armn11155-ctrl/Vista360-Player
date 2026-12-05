@@ -6,7 +6,7 @@ import { cuposPanel } from "./modalidadPanel.js";
 import { recalcularEstadoPaneles } from "./estadoPaneles.js";
 import { contratosQuePuedenChocar } from "./contratosDePaneles.js";
 import { auditar } from "./registro.js";
-import { regenerarAgregadoClientes } from "./agregadoClientes.js";
+import { actualizarClienteEnAgregado } from "./agregadoClientes.js";
 import { regenerarResumenCliente } from "./agregadoCliente.js";
 import { exigirId } from "./identificadores.js";
 
@@ -203,7 +203,7 @@ export const crearContrato = onCall<CrearContratoData>(async (request) => {
     // Mantiene al dia el agregado del selector (lista de clientes y su
     // conteo de campanas activas). No lanza: si falla, el selector cae
     // a leer la coleccion directamente.
-    await regenerarAgregadoClientes(db);
+    await actualizarClienteEnAgregado(db, clienteId);
     // Resumen del cliente al dia: sus campanas en un solo documento.
     // No lanza; si falla, el cliente cae a leer la coleccion.
     await regenerarResumenCliente(db, clienteId);

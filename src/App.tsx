@@ -40,6 +40,7 @@ import Inicio from "./components/screens/Inicio";
 
 
 import { debeVerOnboarding } from "./utils/onboarding";
+import { notificacionesPospuestas, posponerNotificaciones } from "./utils/recordatorioNotificaciones";
 import { usePushEstado } from "./hooks/usePushEstado";
 import { useRegistrarAcceso } from "./hooks/useRegistrarAcceso";
 import { useRegistrarVisita } from "./hooks/useRegistrarVisita";
@@ -844,38 +845,16 @@ function AuthenticatedApp({
   }
   const [mostrarOnboarding, setMostrarOnboarding] = useState(() => !isAdmin && debeVerOnboarding(uid));
   const pushEstadoGlobal = usePushEstado(uid);
-  // Foco de luz para activar push -- a propósito NO se guarda "ya lo vi"
-  // en ningún lado: se pidió que aparezca SIEMPRE que la cuenta entra sin
-  // notificaciones activadas todavía (celular nuevo, reinstaló la app,
-  // etc.), no solo la primera vez. Por eso "abierto" no depende de un
-  // flag persistido -- se prende cuando el push pasa a "ofrecer" (se
-  // puede ofrecer y todavía no se decidió) O "bloqueado" (el navegador
-  // ya lo tiene rechazado) -- en ambos casos hay que seguir mostrando
-  // el aviso; se apaga cuando quedó activado o, solo en laptop, cuando
-  // la persona decide configurarlo después. Se mantiene "enganchado"
-  // (abierto) una vez que se
-  // prende para que no desaparezca de golpe apenas se toca el botón y
-  // el estado pasa de "ofrecer" a "activando" a mitad de camino.
-  //
-  // Pedido explícito: esto aplica a TODAS las cuentas, incluido el
-  // admin -- y si rechaza el permiso ("No permitir"), la app tiene que
-  // seguir bloqueada -- antes, si eso pasaba a mitad de la MISMA
-  // sesión (sin recargar la página), el aviso se cerraba solo y dejaba
-  // entrar a la app sin haber aceptado nunca; y si volvía a entrar más
-  // tarde (celular ya bloqueado desde antes), tampoco se volvía a
-  // mostrar nada porque el efecto de abajo solo miraba "ofrecer".
-  // En computadora también se explica el desbloqueo, pero el aviso trae
-  // una salida explícita para continuar sin activarlo. En celular sigue
-  // siendo obligatorio y se dirige a Ajustes del sistema.
+  // Las notificaciones son opcionales. Posponer conserva el acceso al portal.
   const [notifPromptAbierto, setNotifPromptAbierto] = useState(false);
   useEffect(() => {
-    if (mostrarOnboarding) return;
+    if (mostrarOnboarding || notificacionesPospuestas(uid)) return;
     if (pushEstadoGlobal.estado === "ofrecer") {
       setNotifPromptAbierto(true);
     } else if (pushEstadoGlobal.estado === "bloqueado") {
       setNotifPromptAbierto(true);
     }
-  }, [mostrarOnboarding, pushEstadoGlobal.estado]);
+  }, [mostrarOnboarding, pushEstadoGlobal.estado, uid]);
   const mostrarNotifPrompt = notifPromptAbierto;
 
   const showBottomNav = view !== "detalle" && view !== "nueva" && !SIDEBAR_VIEWS.has(view);
@@ -942,7 +921,10 @@ function AuthenticatedApp({
             esGerente={esGerente}
             uid={uid}
             mostrarNotifSpotlight={mostrarNotifPrompt}
-            onCerrarNotifSpotlight={() => setNotifPromptAbierto(false)}
+            onCerrarNotifSpotlight={() => {
+              if (pushEstadoGlobal.estado !== "activado") posponerNotificaciones(uid);
+              setNotifPromptAbierto(false);
+            }}
           />
         );
         break;
