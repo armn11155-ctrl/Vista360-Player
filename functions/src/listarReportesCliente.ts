@@ -252,12 +252,12 @@ export const listarReportesCliente = onCall({
       const datos = snap?.data() as
         | { completo?: boolean; informes?: Record<string, MetadataInformeAgregado> }
         | undefined;
-      if (snap?.exists && datos?.completo && datos.informes) {
+      if (datos?.informes) {
         Object.entries(datos.informes).forEach(([idKey, metadata]) => metadataPorId.set(idKey, metadata));
-        continue;
       }
+      if (snap?.exists && datos?.completo && datos.informes) continue;
 
-      const ids = idsPorAnio.get(anio) ?? [];
+      const ids = (idsPorAnio.get(anio) ?? []).filter((idKey) => !metadataPorId.has(idKey));
       const docs = ids.length > 0
         ? await db.getAll(...ids.map((idKey) => db.doc(`informesCliente/${clienteId}_${idKey}`)))
         : [];
@@ -277,10 +277,14 @@ export const listarReportesCliente = onCall({
         migrados[idKey] = metadata;
         metadataPorId.set(idKey, metadata);
       });
-      await refsResumen[i]!.set(
-        { informes: migrados, completo: true, actualizadoEn: new Date().toISOString() },
-        { merge: true }
-      );
+      if (ids.length > 0 || !mesFiltro) {
+        // Un mes no demuestra que el resto del año esté migrado. Tampoco
+        // escribir un mapa vacío: Firestore borraría los metadatos existentes.
+        await refsResumen[i]!.set(
+          { ...(ids.length ? { informes: migrados } : {}), completo: !mesFiltro, actualizadoEn: new Date().toISOString() },
+          { merge: true }
+        );
+      }
     }
 
     const filtrados = fechasOrdenadas.filter(([idKey]) =>

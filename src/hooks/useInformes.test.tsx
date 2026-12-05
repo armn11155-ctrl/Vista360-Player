@@ -48,4 +48,17 @@ describe("historial paginado y caché de reportes", () => {
     await waitFor(() => expect(vista.result.current.errorPagina).toBe("Sin conexión"));
     expect(vista.result.current).toMatchObject({ status: "ready", informes: [{ id: "a" }], siguienteCursor: "2026-10", cargandoMas: false });
   });
+  it("pagina respuestas antiguas y cambia filtros sin repetir llamadas al servidor", async () => {
+    const informes = Array.from({ length: 25 }, (_, i) => ({ id: `r${i}`, mes: "2026-12", contratoId: i < 5 ? "campana-a" : "campana-b" }));
+    m.llamar.mockResolvedValueOnce({ data: { informes } });
+    const vista = renderHook(({ contratoId }) => useInformes("cliente-legacy", { ...filtros, contratoId }), { initialProps: { contratoId: "" } });
+    await waitFor(() => expect(vista.result.current).toMatchObject({ status: "ready", total: 25, siguienteCursor: "legacy:20" }));
+    expect((vista.result.current as any).informes).toHaveLength(20);
+    act(() => vista.result.current.cargarMas());
+    await waitFor(() => expect((vista.result.current as any).informes).toHaveLength(25));
+    vista.rerender({ contratoId: "campana-a" });
+    await waitFor(() => expect(vista.result.current).toMatchObject({ status: "ready", total: 5, siguienteCursor: null }));
+    expect(m.llamar).toHaveBeenCalledTimes(1);
+  });
+
 });

@@ -19,7 +19,7 @@ export type UseInformesResult = InformesState & {
 
 type Pagina = { informes: InformeCliente[]; total: number; siguienteCursor: string | null };
 type ListarReportesResponse = { ok: boolean; informes: InformeCliente[]; total?: number; siguienteCursor?: string | null };
-type Entrada = Pagina & { clienteId: string; actualizadoEn: number };
+type Entrada = Pagina & { clienteId: string; actualizadoEn: number; legacy?: boolean };
 const VIGENCIA_LISTADO_MS = 5 * 60_000;
 const VIGENCIA_PERSISTIDA_MS = 6 * 60 * 60_000;
 const STORAGE_KEY = "vista360:informes:v2";
@@ -51,7 +51,27 @@ registrarLimpiezaDeSesion(() => {
   } catch { /* Navegación privada. */ }
 });
 
+function paginaLocal(catalogo: Entrada, filtros: FiltrosInformes, cursor: string): Entrada {
+  const filtrados = catalogo.informes.filter((i) => (!filtros.anio || i.mes.slice(0, 4) === filtros.anio) &&
+    (!filtros.mes || i.mes.slice(5, 7) === filtros.mes) && (!filtros.contratoId || i.contratoId === filtros.contratoId));
+  const desde = cursor.startsWith("legacy:") ? Number(cursor.slice(7)) || 0 : 0;
+  const hasta = Math.min(desde + 20, filtrados.length);
+  return { clienteId: catalogo.clienteId, actualizadoEn: catalogo.actualizadoEn, informes: filtrados.slice(0, hasta),
+    total: filtrados.length, siguienteCursor: hasta < filtrados.length ? `legacy:${hasta}` : null };
+}
+
 function listar(clienteId: string, clave: string, filtros: FiltrosInformes | undefined, forzar: boolean, cursor = ""): Promise<Entrada> {
+  const claveCompleta = JSON.stringify([clienteId, null, null, null]);
+  const catalogo = CACHE.get(claveCompleta);
+  // Permite publicar la interfaz antes que el servidor: una respuesta
+  // antigua se reutiliza y pagina localmente, sin releer R2 por cada filtro.
+  if (!forzar && filtros && catalogo?.legacy && (cursor.startsWith("legacy:") || Date.now() - catalogo.actualizadoEn < VIGENCIA_LISTADO_MS)) {
+    const pagina = paginaLocal(catalogo, filtros, cursor);
+    CACHE.delete(claveCompleta); CACHE.set(claveCompleta, catalogo);
+    CACHE.set(clave, pagina);
+    guardarCache();
+    return Promise.resolve(pagina);
+  }
   const cacheado = CACHE.get(clave);
   if (!forzar && !cursor && cacheado && Date.now() - cacheado.actualizadoEn < VIGENCIA_LISTADO_MS) return Promise.resolve(cacheado);
   const clavePeticion = `${clave}:${cursor}`;
@@ -60,14 +80,19 @@ function listar(clienteId: string, clave: string, filtros: FiltrosInformes | und
   if (!cloudFunctions) return Promise.resolve({ clienteId, informes: [], total: 0, siguienteCursor: null, actualizadoEn: Date.now() });
   const generacion = generacionSesion;
   const consulta = httpsCallable<Record<string, unknown>, ListarReportesResponse>(cloudFunctions, "listarReportesCliente");
-  const peticion = consulta({ clienteId, ...(filtros ? { ...filtros, paginar: true, cursor } : {}) })
+  const peticion = consulta({ clienteId, ...(filtros ? { ...filtros, paginar: true, cursor: cursor.startsWith("legacy:") ? "" : cursor } : {}) })
     .then(({ data }) => {
       const anteriores = cursor ? CACHE.get(clave)?.informes ?? [] : [];
       const unicos = new Map([...anteriores, ...data.informes].map((i) => [i.id, i]));
-      const entrada: Entrada = {
+      let entrada: Entrada = {
         clienteId, informes: [...unicos.values()], total: data.total ?? data.informes.length,
         siguienteCursor: data.siguienteCursor ?? null, actualizadoEn: Date.now(),
       };
+      if (data.total === undefined && filtros) {
+        const completa: Entrada = { ...entrada, informes: data.informes, total: data.informes.length, legacy: true };
+        if (generacion === generacionSesion) CACHE.set(claveCompleta, completa);
+        entrada = paginaLocal(completa, filtros, cursor);
+      }
       if (generacion === generacionSesion) { CACHE.delete(clave); CACHE.set(clave, entrada); guardarCache(); }
       return entrada;
     })

@@ -56,6 +56,28 @@ describe("historial de reportes acotado", () => {
     expect(res.siguienteCursor).toBeNull();
   });
 
+  it("consultar un mes no marca como completo todo el año", async () => {
+    const set = vi.fn().mockResolvedValue(undefined);
+    m.db.doc = (path: string) => ({ path, set });
+    m.db.getAll.mockImplementation(async (...refs: any[]) => refs.map((ref) => ref.path.startsWith("agregados/")
+      ? { exists: false, data: () => undefined }
+      : { exists: true, data: () => ({ contrato_id: "campana-a" }) }));
+    const res = await ejecutar({ data: { clienteId: "cliente-1", paginar: true, anio: "2026", mes: "12" } });
+    expect(res.informes).toHaveLength(20);
+    expect(set).toHaveBeenCalledWith(expect.objectContaining({ completo: false }), { merge: true });
+  });
+
+  it("reutiliza los metadatos de un mes parcialmente migrado sin volver a escribirlos", async () => {
+    const set = vi.fn();
+    m.db.doc = (path: string) => ({ path, set });
+    const metadata = Object.fromEntries(Array.from({ length: 25 }, (_, i) => [`2026-12-${String(i + 1).padStart(2, "0")}`, { contrato_id: "campana-a" }]));
+    m.db.getAll.mockImplementation(async (...refs: any[]) => refs.map(() => ({ exists: true, data: () => ({ completo: false, informes: metadata }) })));
+    const res = await ejecutar({ data: { clienteId: "cliente-1", paginar: true, anio: "2026", mes: "12" } });
+    expect(res.informes.every((i: any) => i.contratoId === "campana-a")).toBe(true);
+    expect(m.db.getAll).toHaveBeenCalledTimes(1);
+    expect(set).not.toHaveBeenCalled();
+  });
+
   it("rechaza un período inválido y una cuenta ajena sin listar archivos", async () => {
     await expect(ejecutar({ data: { clienteId: "cliente-1", paginar: true, anio: "../2026" } })).rejects.toMatchObject({ code: "invalid-argument" });
     await expect(ejecutar({ data: { clienteId: "cliente-ajeno", paginar: true, anio: "2026" } })).rejects.toMatchObject({ code: "permission-denied" });
