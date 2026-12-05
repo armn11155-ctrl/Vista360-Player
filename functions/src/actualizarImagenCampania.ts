@@ -1,3 +1,4 @@
+import { regenerarResumenCliente } from "./agregadoCliente.js";
 import { onCall, HttpsError } from "firebase-functions/v2/https";
 import { exigirGerente } from "./cuentaPortal.js";
 import { getApps, initializeApp } from "firebase-admin/app";
@@ -48,6 +49,8 @@ export const actualizarImagenCampania = onCall<ActualizarImagenCampaniaData>({ s
     },
     { merge: true }
   );
+
+  await regenerarResumenCliente(db, String(contratoSnap.data()?.cliente_id ?? ""));
 
   // Igual que con el avatar: borramos la foto de portada anterior para
   // no dejarla huérfana en R2 ocupando espacio.

@@ -1,0 +1,20 @@
+/* Orden de cascada único; Vite compacta duplicados entre todas las hojas. */
+@import "./app.css";
+@import "./design-system.css";
+@import "./login-network.css";
+@import "./navigation-motion.css";
+@import "./editorial-premium.css";
+@import "./product-redesign.css";
+@import "./portal-signature.css";
+@import "./portal-refinement.css";
+@import "./portal-blue.css";
+@import "./portal-premium-final.css";
+@import "./portal-polish.css";
+@import "./coverage-catalog.css";
+@import "./forms-premium.css";
+@import "./mobile-composure.css";
+@import "./portal-clarity.css";
+@import "./forms-minimal.css";
+@import "./portal-brand-alignment.css";
+@import "./profile-premium.css";
+@import "./portal-visual-polish.css";

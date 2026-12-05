@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useState } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
 import { httpsCallable } from "firebase/functions";
 import { cloudFunctions, registrarLimpiezaDeSesion } from "../config/firebase";
 import type { InformeCliente } from "../types";
@@ -6,163 +6,158 @@ import { invalidarResumenInformes } from "./useResumenInformes";
 
 export type InformesState =
   | { status: "loading" }
-  | { status: "ready"; informes: InformeCliente[] }
+  | { status: "ready"; informes: InformeCliente[]; total: number; siguienteCursor: string | null }
   | { status: "error"; message: string };
 
-export type UseInformesResult = InformesState & { recargar: () => void };
+export interface FiltrosInformes { anio: string; mes: string; contratoId: string }
+export type UseInformesResult = InformesState & {
+  recargar: () => void;
+  cargarMas: () => void;
+  cargandoMas: boolean;
+  errorPagina: string | null;
+};
 
-type ListarReportesResponse = { ok: boolean; informes: InformeCliente[] };
-
-// Cachea el ÚLTIMO listado bueno por cliente en memoria y localStorage
-// durante las mismas 6h que viven sus URLs firmadas. Así cerrar o reiniciar
-// la PWA no obliga a volver a mirar un loader; el logout borra esta copia
-// privada junto con el resto de la sesión. Se pidió que Reportes sea más
-// rápido: antes, CADA
-// vez que la pantalla se abría (es lazy -- se desmonta al salir, se
-// vuelve a montar de cero al volver a entrar) tocaba esperar de nuevo
-// a la Cloud Function (que lista objetos en R2 y firma URLs, nada
-// instantáneo, y peor si tuvo que "despertar" por inactividad) antes
-// de mostrar CUALQUIER cosa -- la lista ya se había visto hacía 10
-// segundos y aun así había que ver el loader de nuevo. Ahora, si ya
-// hay un listado en caché para ese cliente, se muestra DE UNA (sin
-// loader) mientras por detrás se pide el listado fresco igual y se
-// reemplaza en cuanto llega -- "stale-while-revalidate": lo último
-// visto se ve al toque, y si cambió algo (reporte nuevo, por ejemplo)
-// se actualiza solo, sin que la persona tenga que esperar mirando un
-// loader para eso.
-const VIGENCIA_LISTADO_MS = 60_000;
+type Pagina = { informes: InformeCliente[]; total: number; siguienteCursor: string | null };
+type ListarReportesResponse = { ok: boolean; informes: InformeCliente[]; total?: number; siguienteCursor?: string | null };
+type Entrada = Pagina & { clienteId: string; actualizadoEn: number; legacy?: boolean };
+const VIGENCIA_LISTADO_MS = 5 * 60_000;
 const VIGENCIA_PERSISTIDA_MS = 6 * 60 * 60_000;
-const STORAGE_KEY = "vista360:informes:v1";
+const STORAGE_KEY = "vista360:informes:v2";
+const MAX_CONSULTAS_CACHE = 12;
+let generacionSesion = 0;
 
-function cargarCacheInicial(): Map<string, { informes: InformeCliente[]; actualizadoEn: number }> {
-  const cache = new Map<string, { informes: InformeCliente[]; actualizadoEn: number }>();
+function cargarCacheInicial(): Map<string, Entrada> {
   try {
-    const crudo = localStorage.getItem(STORAGE_KEY);
-    if (!crudo) return cache;
-    const datos = JSON.parse(crudo) as Record<string, { informes?: InformeCliente[]; actualizadoEn?: number }>;
-    const ahora = Date.now();
-    Object.entries(datos).forEach(([clienteId, valor]) => {
-      if (
-        Array.isArray(valor?.informes) &&
-        typeof valor.actualizadoEn === "number" &&
-        ahora - valor.actualizadoEn < VIGENCIA_PERSISTIDA_MS
-      ) {
-        cache.set(clienteId, { informes: valor.informes, actualizadoEn: valor.actualizadoEn });
-      }
-    });
-  } catch {
-    // Modo privado, cuota llena o JSON antiguo: se consulta normalmente.
-  }
-  return cache;
+    const entradas = JSON.parse(localStorage.getItem(STORAGE_KEY) ?? "[]") as Array<[string, Entrada]>;
+    return new Map(entradas.filter(([, e]) => Array.isArray(e?.informes) &&
+      typeof e.actualizadoEn === "number" && Date.now() - e.actualizadoEn < VIGENCIA_PERSISTIDA_MS).slice(-MAX_CONSULTAS_CACHE));
+  } catch { return new Map(); }
 }
-
 const CACHE = cargarCacheInicial();
-const PETICIONES = new Map<string, Promise<InformeCliente[]>>();
+const PETICIONES = new Map<string, Promise<Entrada>>();
 
 function guardarCache() {
-  try {
-    const serializable = Object.fromEntries(CACHE.entries());
-    localStorage.setItem(STORAGE_KEY, JSON.stringify(serializable));
-  } catch {
-    // La caché en memoria sigue funcionando aunque no se pueda persistir.
-  }
+  while (CACHE.size > MAX_CONSULTAS_CACHE) CACHE.delete(CACHE.keys().next().value!);
+  try { localStorage.setItem(STORAGE_KEY, JSON.stringify([...CACHE])); } catch { /* La memoria sigue disponible. */ }
 }
 
 registrarLimpiezaDeSesion(() => {
+  generacionSesion += 1;
   CACHE.clear();
   PETICIONES.clear();
   try {
     localStorage.removeItem(STORAGE_KEY);
-  } catch {
-    // localStorage puede estar bloqueado; la memoria sí quedó limpia.
-  }
+    localStorage.removeItem("vista360:informes:v1");
+  } catch { /* Navegación privada. */ }
 });
 
-function listar(clienteId: string, forzar: boolean): Promise<InformeCliente[]> {
-  const cacheado = CACHE.get(clienteId);
-  if (!forzar && cacheado && Date.now() - cacheado.actualizadoEn < VIGENCIA_LISTADO_MS) {
-    return Promise.resolve(cacheado.informes);
-  }
-  const existente = PETICIONES.get(clienteId);
-  if (existente) return existente;
-  if (!cloudFunctions) return Promise.resolve([]);
+function paginaLocal(catalogo: Entrada, filtros: FiltrosInformes, cursor: string): Entrada {
+  const filtrados = catalogo.informes.filter((i) => (!filtros.anio || i.mes.slice(0, 4) === filtros.anio) &&
+    (!filtros.mes || i.mes.slice(5, 7) === filtros.mes) && (!filtros.contratoId || i.contratoId === filtros.contratoId));
+  const desde = cursor.startsWith("legacy:") ? Number(cursor.slice(7)) || 0 : 0;
+  const hasta = Math.min(desde + 20, filtrados.length);
+  return { clienteId: catalogo.clienteId, actualizadoEn: catalogo.actualizadoEn, informes: filtrados.slice(0, hasta),
+    total: filtrados.length, siguienteCursor: hasta < filtrados.length ? `legacy:${hasta}` : null };
+}
 
-  const listarReportesCliente = httpsCallable<{ clienteId: string }, ListarReportesResponse>(
-    cloudFunctions,
-    "listarReportesCliente"
-  );
-  const peticion = listarReportesCliente({ clienteId })
-    .then((res) => {
-      CACHE.set(clienteId, { informes: res.data.informes, actualizadoEn: Date.now() });
-      guardarCache();
-      return res.data.informes;
+function listar(clienteId: string, clave: string, filtros: FiltrosInformes | undefined, forzar: boolean, cursor = ""): Promise<Entrada> {
+  const claveCompleta = JSON.stringify([clienteId, null, null, null]);
+  const catalogo = CACHE.get(claveCompleta);
+  // Permite publicar la interfaz antes que el servidor: una respuesta
+  // antigua se reutiliza y pagina localmente, sin releer R2 por cada filtro.
+  if (!forzar && filtros && catalogo?.legacy && (cursor.startsWith("legacy:") || Date.now() - catalogo.actualizadoEn < VIGENCIA_LISTADO_MS)) {
+    const pagina = paginaLocal(catalogo, filtros, cursor);
+    CACHE.delete(claveCompleta); CACHE.set(claveCompleta, catalogo);
+    CACHE.set(clave, pagina);
+    guardarCache();
+    return Promise.resolve(pagina);
+  }
+  const cacheado = CACHE.get(clave);
+  if (!forzar && !cursor && cacheado && Date.now() - cacheado.actualizadoEn < VIGENCIA_LISTADO_MS) return Promise.resolve(cacheado);
+  const clavePeticion = `${clave}:${cursor}`;
+  const existente = PETICIONES.get(clavePeticion);
+  if (existente) return existente;
+  if (!cloudFunctions) return Promise.resolve({ clienteId, informes: [], total: 0, siguienteCursor: null, actualizadoEn: Date.now() });
+  const generacion = generacionSesion;
+  const consulta = httpsCallable<Record<string, unknown>, ListarReportesResponse>(cloudFunctions, "listarReportesCliente");
+  const peticion = consulta({ clienteId, ...(filtros ? { ...filtros, paginar: true, cursor: cursor.startsWith("legacy:") ? "" : cursor } : {}) })
+    .then(({ data }) => {
+      const anteriores = cursor ? CACHE.get(clave)?.informes ?? [] : [];
+      const unicos = new Map([...anteriores, ...data.informes].map((i) => [i.id, i]));
+      let entrada: Entrada = {
+        clienteId, informes: [...unicos.values()], total: data.total ?? data.informes.length,
+        siguienteCursor: data.siguienteCursor ?? null, actualizadoEn: Date.now(),
+      };
+      if (data.total === undefined && filtros) {
+        const completa: Entrada = { ...entrada, informes: data.informes, total: data.informes.length, legacy: true };
+        if (generacion === generacionSesion) CACHE.set(claveCompleta, completa);
+        entrada = paginaLocal(completa, filtros, cursor);
+      }
+      if (generacion === generacionSesion) { CACHE.delete(clave); CACHE.set(clave, entrada); guardarCache(); }
+      return entrada;
     })
-    .finally(() => PETICIONES.delete(clienteId));
-  PETICIONES.set(clienteId, peticion);
+    .finally(() => { if (generacion === generacionSesion) PETICIONES.delete(clavePeticion); });
+  PETICIONES.set(clavePeticion, peticion);
   return peticion;
 }
 
-/**
- * La lista de reportes sale directo de R2 (Cloud Function
- * listarReportesCliente), no de Firestore: los PDFs ya viven ahí con
- * una key predecible por cliente/mes, así que no hace falta mantener
- * un catálogo aparte ni gastar lecturas de Firestore para mostrarlos.
- * No es en tiempo real (no hay onSnapshot) — por eso generarReporte()
- * en Reportes.tsx llama a recargar() después de generar un PDF nuevo.
+/** La pantalla de historial pide páginas; Detalle conserva compatibilidad.
+ * Los filtros forman parte de la caché: cambiar de período nunca mezcla
+ * documentos de otro año, campaña o cliente. Refrescar invalida sus variantes.
  */
-export function useInformes(clienteId: string): UseInformesResult {
-  const cacheado = CACHE.get(clienteId);
-  const [state, setState] = useState<InformesState>(
-    cacheado ? { status: "ready", informes: cacheado.informes } : { status: "loading" }
-  );
+export function useInformes(clienteId: string, filtros?: FiltrosInformes): UseInformesResult {
+  const anio = filtros?.anio;
+  const mes = filtros?.mes;
+  const contratoId = filtros?.contratoId;
+  const clave = JSON.stringify([clienteId, anio, mes, contratoId]);
+  const claveActual = useRef(clave);
+  claveActual.current = clave;
+  const [state, setState] = useState<InformesState>(() => {
+    const entrada = CACHE.get(clave);
+    return entrada ? { status: "ready", ...entrada } : { status: "loading" };
+  });
+  const [cargandoMas, setCargandoMas] = useState(false);
+  const [errorPagina, setErrorPagina] = useState<string | null>(null);
+
+  const consultar = useCallback((forzar: boolean, cursor = "") => {
+    if (!clienteId || !cloudFunctions) {
+      setState({ status: "ready", informes: [], total: 0, siguienteCursor: null });
+      return Promise.resolve();
+    }
+    return listar(clienteId, clave, anio === undefined ? undefined : { anio, mes: mes ?? "", contratoId: contratoId ?? "" }, forzar, cursor)
+      .then((entrada) => { if (claveActual.current === clave) setState({ status: "ready", ...entrada }); })
+      .catch((error: unknown) => {
+        if (claveActual.current !== clave) return;
+        const message = error instanceof Error ? error.message : "No se pudieron cargar los reportes.";
+        if (cursor || CACHE.has(clave)) setErrorPagina(message);
+        else setState({ status: "error", message });
+      });
+  }, [clienteId, clave, anio, mes, contratoId]);
 
   const recargar = useCallback(() => {
-    if (!clienteId || !cloudFunctions) {
-      setState({ status: "ready", informes: [] });
-      return;
-    }
     invalidarResumenInformes(clienteId);
-    // Si no hay nada en caché todavía, sí hay que mostrar el loader --
-    // no hay nada mejor que ofrecer mientras se espera la primera vez.
-    if (!CACHE.has(clienteId)) {
-      setState({ status: "loading" });
-    }
-    listar(clienteId, true)
-      .then((informes) => {
-        setState({ status: "ready", informes });
-      })
-      .catch((err) => {
-        // Si falla el refresco pero YA había algo en caché, se deja
-        // el listado viejo en pantalla en vez de taparlo con un error
-        // -- sigue siendo mejor información desactualizada que nada.
-        if (CACHE.has(clienteId)) return;
-        setState({ status: "error", message: err instanceof Error ? err.message : "Error desconocido" });
-      });
-  }, [clienteId]);
+    for (const [key, entrada] of CACHE) if (entrada.clienteId === clienteId) CACHE.delete(key);
+    setErrorPagina(null);
+    void consultar(true);
+  }, [clienteId, consultar]);
+
+  const cargarMas = useCallback(() => {
+    const cursor = CACHE.get(clave)?.siguienteCursor;
+    if (!cursor || cargandoMas) return;
+    setCargandoMas(true);
+    setErrorPagina(null);
+    void consultar(false, cursor).finally(() => { if (claveActual.current === clave) setCargandoMas(false); });
+  }, [clave, cargandoMas, consultar]);
 
   useEffect(() => {
-    // Seed inmediato si cambia de cliente y ya hay algo en caché para
-    // el nuevo -- evita el "loading" al alternar entre clientes que ya
-    // se visitaron (el admin, sobre todo).
-    const c = CACHE.get(clienteId);
-    setState(c ? { status: "ready", informes: c.informes } : { status: "loading" });
-    if (!clienteId || !cloudFunctions) {
-      setState({ status: "ready", informes: [] });
-      return;
-    }
-    let cancelado = false;
-    listar(clienteId, false)
-      .then((informes) => {
-        if (!cancelado) setState({ status: "ready", informes });
-      })
-      .catch((err) => {
-        if (!cancelado && !CACHE.has(clienteId)) {
-          setState({ status: "error", message: err instanceof Error ? err.message : "Error desconocido" });
-        }
-      });
-    return () => { cancelado = true; };
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [clienteId]);
+    claveActual.current = clave;
+    const anterior = CACHE.get(clave);
+    setState(anterior ? { status: "ready", ...anterior } : { status: "loading" });
+    setCargandoMas(false);
+    setErrorPagina(null);
+    void consultar(false);
+    return () => { if (claveActual.current === clave) claveActual.current = ""; };
+  }, [clave, consultar]);
 
-  return { ...state, recargar };
+  return { ...state, recargar, cargarMas, cargandoMas, errorPagina };
 }

@@ -2,7 +2,7 @@ import { onCall, HttpsError } from "firebase-functions/v2/https";
 import { getApps, initializeApp } from "firebase-admin/app";
 import { exigirPersonalInterno } from "./cuentaPortal.js";
 import { exigirRitmo } from "./limitador.js";
-import { R2_SECRETS, nuevaKey, subirBufferR2 } from "./r2Storage.js";
+import { R2_SECRETS, TEMPORALES_REPORTE_PREFIJO, nuevaKey, subirBufferR2 } from "./r2Storage.js";
 
 if (getApps().length === 0) initializeApp();
 
@@ -43,7 +43,7 @@ export const subirFotoReporteServidor = onCall({
     throw new HttpsError("invalid-argument", "La foto es demasiado pesada incluso después de comprimirla.");
   }
 
-  const key = nuevaKey("vista360/campanas", extension);
+  const key = nuevaKey("vista360/campanas", extension).replace("vista360/campanas/", TEMPORALES_REPORTE_PREFIJO);
   await subirBufferR2(key, buffer, contentType);
   return { key };
 });

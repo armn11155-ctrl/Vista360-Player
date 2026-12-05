@@ -54,7 +54,7 @@ describe("generarReporteCliente: la limpieza de R2 no puede correr sin pasar por
     const idxAuthCheck = indiceDe("await exigirPersonalInterno(request,");
     const idxTry = codigo.indexOf("try {", idxAuthCheck);
     expect(idxTry, "no se encontró un try{ después de exigirPersonalInterno").toBeGreaterThan(-1);
-    const idxFinallyBorra = indiceDe("clavesTemporales.map((k) => borrarObjetoR2(k))");
+    const idxFinallyBorra = indiceDe("k.startsWith(TEMPORALES_REPORTE_PREFIJO) ? eliminarTemporalReporteR2(k) : borrarObjetoR2(k)");
     expect(idxFinallyBorra).toBeGreaterThan(idxTry);
   });
 

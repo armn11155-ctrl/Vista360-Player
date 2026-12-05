@@ -113,5 +113,36 @@
       ]
     }
   ],
-  "fieldOverrides": []
+  "fieldOverrides": [
+    {
+      "collectionGroup": "agregados",
+      "fieldPath": "clientes",
+      "indexes": []
+    },
+    {
+      "collectionGroup": "agregados",
+      "fieldPath": "contratos",
+      "indexes": []
+    },
+    {
+      "collectionGroup": "agregados",
+      "fieldPath": "solicitudes",
+      "indexes": []
+    },
+    {
+      "collectionGroup": "agregados",
+      "fieldPath": "facturas",
+      "indexes": []
+    },
+    {
+      "collectionGroup": "agregados",
+      "fieldPath": "paneles",
+      "indexes": []
+    },
+    {
+      "collectionGroup": "agregados",
+      "fieldPath": "informes",
+      "indexes": []
+    }
+  ]
 }

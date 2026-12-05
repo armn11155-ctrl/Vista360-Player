@@ -95,6 +95,20 @@ export const listarReportesCliente = onCall({
       throw new HttpsError("invalid-argument", "Falta clienteId.");
     }
 
+    // Los clientes antiguos conservan el contrato de respuesta completo.
+    // La pantalla nueva pide páginas y un prefijo de año/mes en R2.
+    const paginar = request.data?.paginar === true;
+    const anio = paginar ? String(request.data?.anio ?? "") : "";
+    const mesFiltro = paginar ? String(request.data?.mes ?? "") : "";
+    const contratoFiltro = paginar ? String(request.data?.contratoId ?? "") : "";
+    const cursor = paginar ? String(request.data?.cursor ?? "") : "";
+    if ((anio && !/^\d{4}$/.test(anio)) || (mesFiltro && !/^(0[1-9]|1[0-2])$/.test(mesFiltro)) ||
+        (cursor && !/^\d{4}-\d{2}(?:-\d{2})?$/.test(cursor))) {
+      throw new HttpsError("invalid-argument", "El período o la página no son válidos.");
+    }
+    if (contratoFiltro) exigirId(contratoFiltro, "contratoId");
+    const porPagina = 20;
+
     const db = getFirestore();
     // El Trabajador es personal interno, no un cliente.
     //
@@ -119,7 +133,8 @@ export const listarReportesCliente = onCall({
     // dejaba de mostrar los reportes mas viejos) a partir de ahi --
     // mismo tipo de paginacion que ya usa obtenerEspacioR2.ts para el
     // bucket completo, aca aplicada al prefijo de un cliente.
-    const prefix = `clientes/${clienteId}/reportes/`;
+    const prefixBase = `clientes/${clienteId}/reportes/`;
+    const prefix = prefixBase + (anio ? `${anio}${mesFiltro ? `-${mesFiltro}/` : "-"}` : "");
     const objetos: { Key?: string; Size?: number; LastModified?: Date }[] = [];
     let continuationToken: string | undefined;
     do {
@@ -138,7 +153,7 @@ export const listarReportesCliente = onCall({
     const porFecha = new Map<string, { key: string; size: number; fecha?: Date; mes: string; dia?: string }>();
     for (const obj of objetos) {
       if (!obj.Key) continue;
-      const resto = obj.Key.slice(prefix.length); // "{mes}/{dia}/reporte-digital.pdf" o "{mes}/reporte-digital.pdf"
+      const resto = obj.Key.slice(prefixBase.length); // "{mes}/{dia}/reporte-digital.pdf" o "{mes}/reporte-digital.pdf"
       const partes = resto.split("/");
       let mes: string | undefined;
       let dia: string | undefined;
@@ -158,7 +173,9 @@ export const listarReportesCliente = onCall({
       }
     }
 
-    const fechasOrdenadas = [...porFecha.entries()].sort(([idA], [idB]) =>
+    const fechasOrdenadas = [...porFecha.entries()]
+      .filter(([, v]) => !mesFiltro || v.mes.slice(5, 7) === mesFiltro)
+      .sort(([idA], [idB]) =>
       idA < idB ? 1 : idA > idB ? -1 : 0
     );
 
@@ -235,12 +252,12 @@ export const listarReportesCliente = onCall({
       const datos = snap?.data() as
         | { completo?: boolean; informes?: Record<string, MetadataInformeAgregado> }
         | undefined;
-      if (snap?.exists && datos?.completo && datos.informes) {
+      if (datos?.informes) {
         Object.entries(datos.informes).forEach(([idKey, metadata]) => metadataPorId.set(idKey, metadata));
-        continue;
       }
+      if (snap?.exists && datos?.completo && datos.informes) continue;
 
-      const ids = idsPorAnio.get(anio) ?? [];
+      const ids = (idsPorAnio.get(anio) ?? []).filter((idKey) => !metadataPorId.has(idKey));
       const docs = ids.length > 0
         ? await db.getAll(...ids.map((idKey) => db.doc(`informesCliente/${clienteId}_${idKey}`)))
         : [];
@@ -260,14 +277,25 @@ export const listarReportesCliente = onCall({
         migrados[idKey] = metadata;
         metadataPorId.set(idKey, metadata);
       });
-      await refsResumen[i]!.set(
-        { informes: migrados, completo: true, actualizadoEn: new Date().toISOString() },
-        { merge: true }
-      );
+      if (ids.length > 0 || !mesFiltro) {
+        // Un mes no demuestra que el resto del año esté migrado. Tampoco
+        // escribir un mapa vacío: Firestore borraría los metadatos existentes.
+        await refsResumen[i]!.set(
+          { ...(ids.length ? { informes: migrados } : {}), completo: !mesFiltro, actualizadoEn: new Date().toISOString() },
+          { merge: true }
+        );
+      }
     }
 
+    const filtrados = fechasOrdenadas.filter(([idKey]) =>
+      !contratoFiltro || metadataPorId.get(idKey)?.contrato_id === contratoFiltro
+    );
+    const restantes = cursor ? filtrados.filter(([idKey]) => idKey < cursor) : filtrados;
+    const pagina = paginar ? restantes.slice(0, porPagina) : restantes;
+    const siguienteCursor = paginar && restantes.length > pagina.length ? pagina[pagina.length - 1]![0] : null;
+
     const informes: InformeListado[] = await Promise.all(
-      fechasOrdenadas.map(async ([idKey, v]) => {
+      pagina.map(async ([idKey, v]) => {
         const id = `${clienteId}_${idKey}`;
         // Una sola firma por reporte. El navegador descarga desde un
         // Blob local y asigna el nombre del archivo ahí mismo, por lo que
@@ -300,7 +328,7 @@ export const listarReportesCliente = onCall({
       })
     );
 
-    return { ok: true, informes };
+    return { ok: true, informes, total: filtrados.length, siguienteCursor };
   } catch (error) {
     if (error instanceof HttpsError) throw error;
     console.error("Error inesperado al listar reportes desde R2.", error);

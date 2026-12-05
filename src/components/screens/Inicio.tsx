@@ -1,4 +1,5 @@
 import { useRef } from "react";
+import { hoyEnPeru } from "../../utils/fechas";
 import type { Cliente, Contrato, Panel } from "../../types";
 import { estadoCampana, panelesDeContrato } from "../../types";
 import { useResumenInformes } from "../../hooks/useResumenInformes";
@@ -55,7 +56,7 @@ export default function Inicio({ cliente, clienteId, contratos, paneles: _panele
   const notifBtnRef = useRef<HTMLButtonElement>(null);
   const activas = contratos.filter(c => estadoCampana(c) === "Activa");
   const pantallasActivas = new Set(activas.flatMap((contrato) => panelesDeContrato(contrato))).size;
-  const mesActual = new Date().toISOString().slice(0, 7);
+  const mesActual = hoyEnPeru().slice(0, 7);
   const informesState = useResumenInformes(clienteId, mesActual);
   const ultimoInforme = informesState.status === "ready" ? informesState.ultimoInforme : null;
   // Para la tarjeta de "Reporte del mes" en Próximos pasos -- ¿ya existe
@@ -69,7 +70,7 @@ export default function Inicio({ cliente, clienteId, contratos, paneles: _panele
   const nombreMesActual = NOMBRES_MES_LARGO[Number(mesActual.slice(5, 7)) - 1] ?? "este mes";
   const reporteEsteMesListo = informesState.status === "ready" && informesState.reporteEsteMesListo;
   const proxVenc = proximoVencimiento(contratos);
-  const campanaRenovable = [...activas].sort((a, b) => a.fin.localeCompare(b.fin))[0] ?? null;
+  const campanaRenovable = activas.filter((c) => diasHasta(c.fin) <= 30).sort((a, b) => a.fin.localeCompare(b.fin))[0] ?? null;
   const diasRenovacion = campanaRenovable ? diasHasta(campanaRenovable.fin) : null;
   const todoOk = activas.length > 0 || contratos.length === 0;
   // "esGerente === false" es la única forma de saber que se trata de

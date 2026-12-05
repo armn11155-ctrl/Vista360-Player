@@ -20,25 +20,7 @@ interface Props {
   onClose: () => void;
 }
 
-/**
- * Aviso de bienvenida "foco de luz" (spotlight) para activar las
- * notificaciones push apenas se entra a la app -- pedido explícito:
- * en vez de un modal centrado, se oscurece toda la pantalla EXCEPTO
- * el botón "Activar" del header (que ya dice eso, ver Inicio.tsx), y
- * un globo de texto cerca explica que hay que tocar ahí.
- *
- * A propósito NO se guarda ningún "ya lo vi" en localStorage: se pidió
- * que aparezca SIEMPRE que la cuenta entre sin notificaciones activadas
- * todavía (celular nuevo, reinstaló la app, etc.), no solo una vez.
- * App.tsx decide cuándo abrirlo (estado "ofrecer") y este componente
- * solo avisa cuándo cerrarlo (onClose), una vez que se intentó activar
- * y el resultado ya se pudo leer en pantalla.
- */
-/** Pasos para desbloquear el permiso desde una COMPUTADORA -- distinto
- *  de un celular: acá no hay "Ajustes del sistema", el permiso se
- *  cambia desde la configuración del propio navegador (candado/ícono
- *  junto a la dirección de la página). Varía un poco el nombre exacto
- *  según el navegador, así que se ajusta el texto al detectado. */
+/** Ayuda opcional para activar avisos; siempre permite continuar. */
 export default function NotifPrompt({ uid, targetRef, estadoPush, errorPush, activarPush, onClose }: Props) {
   const [intentado, setIntentado] = useState(false);
   const [rect, setRect] = useState<Rect | null>(null);
@@ -72,14 +54,6 @@ export default function NotifPrompt({ uid, targetRef, estadoPush, errorPush, act
     };
   }, [targetRef]);
 
-  // Una vez que se activó de verdad, se cierra solo (con una pequeña
-  // pausa para que se alcance a leer el "Notificaciones activadas").
-  // Si el intento explícito tuvo un error técnico se alcanza a mostrar
-  // el mensaje y se cierra; la campana NO se pinta como activa hasta que
-  // el token quede confirmado (ver usePushEstado). Si el navegador
-  // bloqueó el permiso, el aviso permanece con las instrucciones. En
-  // laptop se puede cerrarlo con "configurarlo después" para no impedir
-  // el resto del trabajo; en móvil continúa siendo obligatorio.
   useEffect(() => {
     // "activado" se cierra solo SIN importar si el tap pasó en esta
     // sesión ("intentado") -- antes esto exigía "intentado", pero
@@ -103,6 +77,14 @@ export default function NotifPrompt({ uid, targetRef, estadoPush, errorPush, act
       return () => window.clearTimeout(t);
     }
   }, [intentado, estadoPush, onClose]);
+
+  useEffect(() => {
+    const cerrarConEscape = (evento: KeyboardEvent) => {
+      if (evento.key === "Escape") onClose();
+    };
+    window.addEventListener("keydown", cerrarConEscape);
+    return () => window.removeEventListener("keydown", cerrarConEscape);
+  }, [onClose]);
 
   function iniciarActivar() {
     setIntentado(true);
@@ -129,12 +111,7 @@ export default function NotifPrompt({ uid, targetRef, estadoPush, errorPush, act
   const tooltipRight = Math.max(12, window.innerWidth - (rect.left + rect.width));
 
   return (
-    <div style={{ position: "fixed", inset: 0, zIndex: 550 }}>
-      {/* Bloquea toda la pantalla -- a propósito NO tiene onClick de
-          cierre: tocar afuera del botón iluminado no debe hacer nada,
-          para que la única forma de avanzar sea tocando el botón real
-          de Activar (pedido explícito -- antes se cerraba solo con
-          tocar cualquier otra parte). */}
+    <div role="dialog" aria-modal="true" aria-label="Activar notificaciones" style={{ position: "fixed", inset: 0, zIndex: 550 }}>
       <div
         style={{ position: "fixed", inset: 0, background: "rgba(2,6,15,0.2)" }}
       />
@@ -208,7 +185,7 @@ export default function NotifPrompt({ uid, targetRef, estadoPush, errorPush, act
               Activa tus notificaciones
             </div>
             <div style={{ fontSize: 12, color: "rgba(226,232,240,.78)", lineHeight: 1.5 }}>
-              Toca el botón iluminado y dale <strong style={{ color: "#fff" }}>Permitir</strong> en el aviso del teléfono para continuar. Así te avisamos apenas tengas un reporte nuevo, una campaña por vencer o una factura.
+              Recibe avisos de reportes nuevos, campañas por vencer y facturas. Puedes activarlos ahora o seguir trabajando y hacerlo después.
             </div>
           </>
         )}
@@ -240,20 +217,12 @@ export default function NotifPrompt({ uid, targetRef, estadoPush, errorPush, act
             <div style={{ fontSize: 11, color: "rgba(226,232,240,.6)", marginTop: 8, lineHeight: 1.4 }}>
               Apenas lo actives, se detecta solo (no hace falta recargar más de una vez) y te llega un aviso confirmando que quedó listo.
             </div>
-            {!esMovil() && (
-              <button
-                type="button"
-                onClick={onClose}
-                style={{
-                  marginTop: 12, width: "100%", border: "1px solid rgba(147,197,253,.28)",
-                  borderRadius: 10, padding: "8px 10px", background: "rgba(255,255,255,.06)",
-                  color: "#fff", fontSize: 11, fontWeight: 800, cursor: "pointer",
-                }}
-              >
-                Continuar y configurarlo después
-              </button>
-            )}
           </div>
+        )}
+        {estadoPush !== "activado" && (
+          <button type="button" className="notification-prompt-dismiss" onClick={onClose}>
+            Ahora no
+          </button>
         )}
       </div>
     </div>

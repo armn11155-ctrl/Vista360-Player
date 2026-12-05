@@ -39,26 +39,28 @@ function formatoEspacio(bytes: number) {
 // que cambiar para que la barra de abajo refleje el límite real.
 const LIMITE_ESPACIO_BYTES = 10 * 1024 * 1024 * 1024;
 
-type EspacioEstado = { status: "loading" | "ready" | "error"; bytes?: number; objetos?: number };
+type CategoriaEspacio = { nombre: string; bytes: number; objetos: number };
+type EspacioDatos = { bytes: number; objetos: number; porTipo?: CategoriaEspacio[] };
+type EspacioEstado = { status: "loading" | "ready" | "error"; bytes?: number; objetos?: number; porTipo?: CategoriaEspacio[] };
 
 const VIGENCIA_ESPACIO_MS = 5 * 60_000;
-let espacioR2Cache: { bytes: number; objetos: number; actualizadoEn: number } | null = null;
-let espacioR2EnCurso: Promise<{ bytes: number; objetos: number }> | null = null;
+let espacioR2Cache: EspacioDatos & { actualizadoEn: number } | null = null;
+let espacioR2EnCurso: Promise<EspacioDatos> | null = null;
 
-function obtenerEspacioR2UnaVez(): Promise<{ bytes: number; objetos: number }> {
+function obtenerEspacioR2UnaVez(): Promise<EspacioDatos> {
   if (espacioR2Cache && Date.now() - espacioR2Cache.actualizadoEn < VIGENCIA_ESPACIO_MS) {
     return Promise.resolve(espacioR2Cache);
   }
   if (espacioR2EnCurso) return espacioR2EnCurso;
   if (!cloudFunctions) return Promise.reject(new Error("Firebase Functions no está configurado."));
 
-  const fn = httpsCallable<Record<string, never>, { totalBytes: number; totalObjetos: number }>(
+  const fn = httpsCallable<Record<string, never>, { totalBytes: number; totalObjetos: number; porTipo?: CategoriaEspacio[] }>(
     cloudFunctions,
     "obtenerEspacioR2"
   );
   espacioR2EnCurso = fn()
     .then(({ data }) => {
-      const resultado = { bytes: data.totalBytes, objetos: data.totalObjetos };
+      const resultado = { bytes: data.totalBytes, objetos: data.totalObjetos, porTipo: data.porTipo };
       espacioR2Cache = { ...resultado, actualizadoEn: Date.now() };
       return resultado;
     })
@@ -70,7 +72,7 @@ function obtenerEspacioR2UnaVez(): Promise<{ bytes: number; objetos: number }> {
 function useEspacioR2(): EspacioEstado {
   const [estado, setEstado] = useState<EspacioEstado>(
     espacioR2Cache
-      ? { status: "ready", bytes: espacioR2Cache.bytes, objetos: espacioR2Cache.objetos }
+      ? { status: "ready", ...espacioR2Cache }
       : { status: "loading" }
   );
 
@@ -81,8 +83,8 @@ function useEspacioR2(): EspacioEstado {
     }
     let cancelado = false;
     obtenerEspacioR2UnaVez()
-      .then(({ bytes, objetos }) => {
-        if (!cancelado) setEstado({ status: "ready", bytes, objetos });
+      .then((datos) => {
+        if (!cancelado) setEstado({ status: "ready", ...datos });
       })
       .catch(() => {
         if (!cancelado) setEstado({ status: "error" });
@@ -423,6 +425,16 @@ export default function AdminPerfil({ uid, nombre, email, esGerente = true, onBa
                       {porcentajeUsado.toFixed(2)}%
                     </strong>
                   </div>
+                  {espacio.porTipo && (
+                    <ul className="storage-category-list" aria-label="Espacio por tipo de archivo">
+                      {espacio.porTipo.filter((categoria) => categoria.objetos > 0).map((categoria) => (
+                        <li key={categoria.nombre}>
+                          <span>{categoria.nombre} · {categoria.objetos} archivos</span>
+                          <strong>{formatoEspacio(categoria.bytes)}</strong>
+                        </li>
+                      ))}
+                    </ul>
+                  )}
                   {porcentajeUsado >= 90 && (
                     <div className="storage-usage-bar-warning">
                       Te estás quedando sin espacio -- considera borrar archivos que ya no uses.

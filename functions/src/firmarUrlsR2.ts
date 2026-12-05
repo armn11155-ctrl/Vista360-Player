@@ -116,12 +116,16 @@ export const firmarUrlsR2 = onCall({
   async function keysDeMisCampanas(): Promise<Set<string>> {
     const propias = new Set<string>();
     if (!clienteIdPropio) return propias;
-    const snapContratos = await db
-      .collection("contratos")
-      .where("cliente_id", "==", clienteIdPropio)
-      .get();
-    snapContratos.docs.forEach((d) => {
-      const c = d.data();
+    // El resumen pertenece a este cliente y contiene las mismas keys. Una
+    // lectura por lote en lugar de volver a leer todo su historial.
+    const resumen = await db.doc(`agregados/cliente-${clienteIdPropio}`).get();
+    const contratosAgregados = resumen.data()?.contratos;
+    const contratos = resumen.exists && Array.isArray(contratosAgregados)
+      ? contratosAgregados
+      : (await db.collection("contratos").where("cliente_id", "==", clienteIdPropio).get())
+          .docs.map((d) => d.data());
+    contratos.forEach((c) => {
+      if (c.deleted) return;
       if (typeof c.imagenCampaniaUrl === "string") propias.add(c.imagenCampaniaUrl);
       const fotos = Array.isArray(c.fotos_campania) ? c.fotos_campania : [];
       fotos.forEach((f: { url?: unknown; thumbKey?: unknown }) => {

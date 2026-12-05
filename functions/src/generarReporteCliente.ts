@@ -5,7 +5,7 @@ import { fileURLToPath } from "node:url";
 import { getApps, initializeApp } from "firebase-admin/app";
 import { FieldValue, getFirestore, Timestamp } from "firebase-admin/firestore";
 import { HttpsError, onCall } from "firebase-functions/v2/https";
-import { R2_SECRETS, borrarObjetoR2, firmarLecturaR2, leerObjetoR2, subirBufferR2 } from "./r2Storage.js";
+import { R2_SECRETS, TEMPORALES_REPORTE_PREFIJO, eliminarTemporalReporteR2, borrarObjetoR2, firmarLecturaR2, leerObjetoR2, subirBufferR2 } from "./r2Storage.js";
 import { exigirPersonalInterno } from "./cuentaPortal.js";
 import { exigirId, idOpcional } from "./identificadores.js";
 
@@ -1300,7 +1300,9 @@ export const generarReporteCliente = onCall(
       // borrarObjetoR2 no lanza -- un fallo acá no debe tapar el error real
       // ni tumbar un reporte que sí se generó bien.
       if (clavesTemporales.length > 0) {
-        await Promise.all(clavesTemporales.map((k) => borrarObjetoR2(k)));
+        await Promise.all([...new Set(clavesTemporales)].map((k) =>
+          k.startsWith(TEMPORALES_REPORTE_PREFIJO) ? eliminarTemporalReporteR2(k) : borrarObjetoR2(k)
+        ));
       }
     }
   }

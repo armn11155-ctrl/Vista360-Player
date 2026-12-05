@@ -5,7 +5,7 @@ import { getFirestore } from "firebase-admin/firestore";
 import { cuposPanel } from "./modalidadPanel.js";
 import { recalcularEstadoPaneles } from "./estadoPaneles.js";
 import { contratosQuePuedenChocar } from "./contratosDePaneles.js";
-import { regenerarAgregadoClientes } from "./agregadoClientes.js";
+import { actualizarClienteEnAgregado } from "./agregadoClientes.js";
 import { regenerarResumenCliente } from "./agregadoCliente.js";
 import { exigirId } from "./identificadores.js";
 import { auditar } from "./registro.js";
@@ -138,7 +138,7 @@ export const actualizarContrato = onCall<ActualizarContratoData>(async (request)
   // Mantiene al dia el agregado del selector (lista de clientes y su
   // conteo de campanas activas). No lanza: si falla, el selector cae
   // a leer la coleccion directamente.
-  await regenerarAgregadoClientes(db);
+  await actualizarClienteEnAgregado(db, clienteAfectado);
   // Resumen del cliente al dia: sus campanas en un solo documento.
   await regenerarResumenCliente(db, clienteAfectado);
   // Queda el rastro de QUIEN cambió el nombre/fechas de qué campaña.

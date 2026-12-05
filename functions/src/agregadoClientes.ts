@@ -1,4 +1,4 @@
-import type { Firestore } from "firebase-admin/firestore";
+import { FieldValue, type Firestore } from "firebase-admin/firestore";
 import { hoyEnLima } from "./reglasOcupacion.js";
 
 /**
@@ -139,6 +139,7 @@ export async function regenerarAgregadoClientes(db: Firestore): Promise<void> {
     for (let i = 0; i < partes; i++) {
       lote.set(db.doc(rutaParte(i)), {
         clientes: clientes.slice(i * CLIENTES_POR_PARTE, (i + 1) * CLIENTES_POR_PARTE),
+        clienteIds: clientes.slice(i * CLIENTES_POR_PARTE, (i + 1) * CLIENTES_POR_PARTE).map((c) => c.id),
         // `partes` y `total` van en TODAS las partes, no solo en la 0:
         // así el lector puede empezar por cualquiera si algún día hiciera
         // falta, y sobre todo puede detectar una parte huérfana.
@@ -163,5 +164,57 @@ export async function regenerarAgregadoClientes(db: Firestore): Promise<void> {
     // no se pudo regenerar, el selector cae a leer la colección
     // directamente: más caro, pero correcto.
     console.error("No se pudo regenerar el agregado de clientes.", error);
+  }
+}
+
+/** Actualiza una cuenta sin releer las otras cuentas ni sus campañas.
+ * El índice pequeño clienteIds localiza su parte. Los agregados antiguos
+ * se reconstruyen una vez; altas/bajas y el ajuste diario siguen usando
+ * la reconstrucción completa para mantener el reparto consistente.
+ */
+export async function actualizarClienteEnAgregado(db: Firestore, clienteId: string): Promise<void> {
+  if (!clienteId) return;
+  try {
+    const actualizado = await db.runTransaction(async (tx) => {
+      const hoy = hoyEnLima();
+      const [clienteSnap, partesSnap, contratosSnap] = await Promise.all([
+        tx.get(db.doc(`clientes/${clienteId}`)),
+        tx.get(db.collection("agregados").where("clienteIds", "array-contains", clienteId).limit(1)),
+        tx.get(db.collection("contratos").where("cliente_id", "==", clienteId).where("fin", ">=", hoy)),
+      ]);
+      const parte = partesSnap.docs[0];
+      if (!clienteSnap.exists || !parte) return false;
+      const filas = parte.data().clientes as ClienteResumido[] | undefined;
+      if (!Array.isArray(filas) || !filas.some((c) => c.id === clienteId)) return false;
+      // El selector escucha la parte 0; avisarla invalida las otras partes.
+      // Todas las lecturas se hacen antes de la primera escritura.
+      const cabecera = parte.id === "clientes-0" ? null : await tx.get(db.doc(rutaParte(0)));
+      if (cabecera && !cabecera.exists) return false;
+      const datos = clienteSnap.data() ?? {};
+      const fila: ClienteResumido = {
+        id: clienteId,
+        empresa: String(datos.empresa ?? ""),
+        archived: Boolean(datos.archived),
+        avatarUrl: String(datos.avatarUrl ?? ""),
+        avatarKey: String(datos.avatarKey ?? ""),
+        contacto: String(datos.contacto ?? ""),
+        campanasActivas: contratosSnap.docs.filter((d) => {
+          const c = d.data();
+          return !c.deleted && typeof c.inicio === "string" && c.inicio <= hoy;
+        }).length,
+      };
+      const anterior = filas.find((c) => c.id === clienteId)!;
+      if (Object.keys(fila).every((k) => fila[k as keyof ClienteResumido] === anterior[k as keyof ClienteResumido])) return true;
+      const actualizadoEn = new Date().toISOString();
+      tx.update(parte.ref, { clientes: filas.map((c) => c.id === clienteId ? fila : c), actualizadoEn });
+      if (cabecera) tx.update(cabecera.ref, { actualizadoEn, revision: FieldValue.increment(1) });
+      return true;
+    });
+    if (!actualizado) await regenerarAgregadoClientes(db);
+  } catch (error) {
+    // La escritura principal ya terminó: conservar su resultado y reparar
+    // el resumen sin convertir un fallo secundario en una edición fallida.
+    console.warn(`No se pudo actualizar el agregado de ${clienteId}; se reconstruye.`, error);
+    await regenerarAgregadoClientes(db);
   }
 }
